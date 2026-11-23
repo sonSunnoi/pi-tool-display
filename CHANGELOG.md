@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- Applied `customToolOverrides` and MCP decoration to a copy of the tool before it is passed to `registerTool()`, so hosts that snapshot the registered definition render the override instead of the tool's original renderers (#44).
 - Forwarded the extension context as the fifth `execute` argument from the built-in tool overrides so bash commands receive `PI_SESSION_ID`, `PI_SESSION_FILE`, `PI_PROVIDER`, `PI_MODEL`, and `PI_REASONING_LEVEL` (#52).
 
 ## [0.5.1] — maintained fork
