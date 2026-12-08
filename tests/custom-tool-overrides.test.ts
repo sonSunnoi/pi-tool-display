@@ -463,3 +463,25 @@ test("unconfigured non-MCP tools retain their identity and prototype methods at 
 	assert.equal(registered, original);
 	assert.equal(registered.execute(), "plain result");
 });
+
+for (const name of ["configured_class", "mcp_class"]) {
+	test(`registration and discovery preserve the private receiver of ${name}`, async () => {
+		class StatefulTool {
+			name = name;
+			#state = 40;
+			execute() { return ++this.#state; }
+		}
+		const { api, registeredTools, runtimeTools, eventHandlers } = createExtensionApiStub();
+		registerToolDisplayOverrides(api, () => buildConfigWithCustomOverrides({ configured_class: true }));
+		const original = new StatefulTool();
+		api.registerTool(original as never);
+		const registered = registeredTools.find((tool) => tool.name === name);
+		assert.ok(registered);
+		assert.equal(registered.execute(), 41);
+		assert.equal(registered, original);
+		runtimeTools.push(registered);
+		await runLifecycle(eventHandlers);
+		assert.equal(registered.renderResult, undefined);
+		assert.equal(registered.execute(), 42);
+	});
+}

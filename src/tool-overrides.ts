@@ -2073,6 +2073,13 @@ export function registerToolDisplayOverrides(
     wrappedMcpToolNames.add(toolName);
   };
 
+  // Class instances may rely on prototype methods and private receiver state.
+  const isPlainToolDefinition = (candidate: unknown): boolean => {
+    if (!candidate || typeof candidate !== "object") return false;
+    const prototype = Object.getPrototypeOf(candidate);
+    return prototype === Object.prototype || prototype === null;
+  };
+
   const installMcpRegistrationInterceptor = (): void => {
     const piWithInterception = pi as PiWithRegisterToolInterception;
     const existingInterception = piWithInterception[TOOL_DISPLAY_REGISTER_TOOL_INTERCEPTOR_KEY];
@@ -2088,7 +2095,7 @@ export function registerToolDisplayOverrides(
     ): void {
       let candidate: ToolDefinition = tool;
       try {
-        if (getCustomOverrideForCandidate(tool) || isMcpToolCandidate(tool)) {
+        if (isPlainToolDefinition(tool) && (getCustomOverrideForCandidate(tool) || isMcpToolCandidate(tool))) {
           const decorated = { ...tool } as ToolDefinition;
           if (!decorateCustomToolOverrideCandidate(decorated)) {
             decorateMcpToolCandidate(decorated);
@@ -2127,6 +2134,7 @@ export function registerToolDisplayOverrides(
     }
 
     for (const candidate of allTools) {
+      if (!isPlainToolDefinition(candidate)) continue;
       if (!decorateCustomToolOverrideCandidate(candidate)) {
         decorateMcpToolCandidate(candidate);
       }
