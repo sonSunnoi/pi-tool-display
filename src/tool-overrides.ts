@@ -2088,11 +2088,13 @@ export function registerToolDisplayOverrides(
     ): void {
       let candidate: ToolDefinition = tool;
       try {
-        const decorated = { ...tool } as ToolDefinition;
-        if (!decorateCustomToolOverrideCandidate(decorated)) {
-          decorateMcpToolCandidate(decorated);
+        if (getCustomOverrideForCandidate(tool) || isMcpToolCandidate(tool)) {
+          const decorated = { ...tool } as ToolDefinition;
+          if (!decorateCustomToolOverrideCandidate(decorated)) {
+            decorateMcpToolCandidate(decorated);
+          }
+          candidate = decorated;
         }
-        candidate = decorated;
       } catch (error) {
         logToolDisplayDebug("Tool display registration decoration failed.", error);
       }

@@ -449,3 +449,17 @@ test("custom tool overrides are applied before the tool is handed to registerToo
 	assert.equal(typeof snapshots[0].renderResult, "function");
 	assert.equal(snapshotTool.renderCall, ownRenderCall);
 });
+
+test("unconfigured non-MCP tools retain their identity and prototype methods at registration", () => {
+	class PlainTool {
+		name = "plain_tool";
+		execute() { return "plain result"; }
+	}
+	const { api, registeredTools } = createExtensionApiStub();
+	registerToolDisplayOverrides(api, () => buildConfigWithCustomOverrides({}));
+	const original = new PlainTool();
+	api.registerTool(original as never);
+	const registered = registeredTools.find((tool) => tool.name === original.name);
+	assert.equal(registered, original);
+	assert.equal(registered.execute(), "plain result");
+});
