@@ -25,7 +25,7 @@ export class WrappedPreviewText extends Text {
     this.formatOmitted = options.formatOmitted;
   }
 
-  override render(width: number): string[] {
+  override render(width: number) {
     if (this.rowLimit > 0) {
       const contentWidth = Math.max(1, width);
       const rows = this.bodyLines.flatMap((line) =>
