@@ -37,6 +37,7 @@ import {
   shortenPath,
   splitLines,
 } from "./render-utils.js";
+import { WrappedPreviewText } from "./wrapped-preview.js";
 import { renderEditDiffResult, renderWriteDiffResult } from "./diff-renderer.js";
 import {
   buildPendingEditPreviewData,
@@ -308,6 +309,25 @@ function loadBashToolOverrideOptions(): BashToolOverrideOptions {
   }
 }
 
+type BuiltInExecuteWithContext = (
+  toolCallId: string,
+  params: unknown,
+  signal: unknown,
+  onUpdate: unknown,
+  ctx: unknown,
+) => Promise<unknown>;
+
+export function executeBuiltInTool(
+  tool: { execute: unknown },
+  toolCallId: string,
+  params: unknown,
+  signal: unknown,
+  onUpdate: unknown,
+  ctx: unknown,
+): Promise<unknown> {
+  return (tool.execute as BuiltInExecuteWithContext)(toolCallId, params, signal, onUpdate, ctx);
+}
+
 function getBuiltInTools(cwd: string): BuiltInTools {
   let tools = builtInToolCache.get(cwd);
   if (!tools) {
@@ -393,22 +413,42 @@ function formatTruncationHint(remaining: number, expanded: boolean, theme: Rende
   return `\n${theme.fg("muted", `... (${remaining} more ${pluralize(remaining, "line")}${hint})`)}`;
 }
 
-function buildPreviewText(
+function getPreviewRowLimit(
+  maxLines: number,
+  expanded: boolean,
+  config: ToolDisplayConfig,
+): number {
+  return expanded ? Math.max(0, config.expandedPreviewMaxLines) : Math.max(0, maxLines);
+}
+
+function buildPreviewResult(
   lines: string[],
   maxLines: number,
   theme: RenderTheme,
   expanded: boolean,
-): string {
+  config: ToolDisplayConfig,
+  appendHints: (tail: string) => string = (tail) => tail,
+): Text {
+  const rowLimit = getPreviewRowLimit(maxLines, expanded, config);
+  const formatOmitted = (text: string) => theme.fg("muted", text);
   if (lines.length === 0) {
-    return theme.fg("muted", "↳ (no output)");
+    return new WrappedPreviewText({
+      bodyLines: [theme.fg("muted", "↳ (no output)")],
+      tail: appendHints(""),
+      rowLimit: 0,
+      expanded,
+      formatOmitted,
+    });
   }
 
   const { shown, remaining } = previewLines(lines, maxLines);
-  let text = shown
-    .map((line) => theme.fg("toolOutput", sanitizeAnsiForThemedOutput(line)))
-    .join("\n");
-  text += formatTruncationHint(remaining, expanded, theme);
-  return text;
+  return new WrappedPreviewText({
+    bodyLines: shown.map((line) => theme.fg("toolOutput", sanitizeAnsiForThemedOutput(line))),
+    tail: appendHints(formatTruncationHint(remaining, expanded, theme)),
+    rowLimit,
+    expanded,
+    formatOmitted,
+  });
 }
 
 function prepareOutputLines(
@@ -898,8 +938,7 @@ function renderPreviewText(
   const maxLines = useExpanded
     ? getExpandedPreviewLineLimit(lines, config)
     : config.previewLines;
-  const preview = buildPreviewText(lines, maxLines, theme, useExpanded);
-  return textResult(appendHints(preview));
+  return buildPreviewResult(lines, maxLines, theme, useExpanded, config, appendHints);
 }
 
 function formatReadSummary(
@@ -1009,14 +1048,16 @@ function renderBashPreviewWithHints(
   options: ToolRenderResultOptions,
   details: BashToolDetails | undefined,
 ): Text {
-  let preview = buildPreviewText(lines, maxLines, theme, options.expanded);
-  if (config.showTruncationHints) {
-    preview += formatBashTruncationHints(details, theme);
-  }
-  if (options.expanded) {
-    preview += formatExpandedPreviewCapHint(lines, config, theme);
-  }
-  return textResult(preview);
+  return buildPreviewResult(lines, maxLines, theme, options.expanded, config, (tail) => {
+    let hints = tail;
+    if (config.showTruncationHints) {
+      hints += formatBashTruncationHints(details, theme);
+    }
+    if (options.expanded) {
+      hints += formatExpandedPreviewCapHint(lines, config, theme);
+    }
+    return hints;
+  });
 }
 
 function prepareBashLivePreview(
@@ -1057,27 +1098,35 @@ function renderBashErrorResult(
   details: BashToolDetails | undefined,
 ): Text {
   const lines = prepareOutputLines(rawOutput, options);
-  let text = theme.fg("error", "↳ command failed");
-
-  if (lines.length > 0) {
-    const maxLines = getBashPreviewLineLimit(lines, options, config);
-    if (options.expanded || maxLines > 0) {
-      const { shown, remaining } = previewLines(lines, maxLines);
-      text += `\n${shown
-        .map((line) => theme.fg("error", sanitizeAnsiForThemedOutput(line)))
-        .join("\n")}`;
-      text += formatTruncationHint(remaining, options.expanded, theme);
+  const header = theme.fg("error", "↳ command failed");
+  const tailHints = (tail: string): string => {
+    let hints = tail;
+    if (config.showTruncationHints) {
+      hints += formatBashTruncationHints(details, theme);
     }
+    if (options.expanded && lines.length > 0) {
+      hints += formatExpandedPreviewCapHint(lines, config, theme);
+    }
+    return hints;
+  };
+
+  const maxLines = lines.length > 0 ? getBashPreviewLineLimit(lines, options, config) : 0;
+  if (lines.length === 0 || (!options.expanded && maxLines <= 0)) {
+    return textResult(`${header}${tailHints("")}`);
   }
 
-  if (config.showTruncationHints) {
-    text += formatBashTruncationHints(details, theme);
-  }
-  if (options.expanded && lines.length > 0) {
-    text += formatExpandedPreviewCapHint(lines, config, theme);
-  }
-
-  return textResult(text);
+  const { shown, remaining } = previewLines(lines, maxLines);
+  const rowLimit = getPreviewRowLimit(maxLines, options.expanded, config);
+  return new WrappedPreviewText({
+    bodyLines: [
+      header,
+      ...shown.map((line) => theme.fg("error", sanitizeAnsiForThemedOutput(line))),
+    ],
+    tail: tailHints(formatTruncationHint(remaining, options.expanded, theme)),
+    rowLimit: rowLimit > 0 ? rowLimit + 1 : 0,
+    expanded: options.expanded,
+    formatOmitted: (text) => theme.fg("muted", text),
+  });
 }
 
 function renderSearchResult(
@@ -1639,12 +1688,14 @@ export function registerToolDisplayOverrides(
       parameters: clonedParameters[toolName],
       prepareArguments: getToolPrepareArguments(bootstrapTools[toolName]),
       async execute(toolCallId: string, params: Record<string, unknown>, signal: unknown, onUpdate: unknown, ctx: { cwd: string }) {
-        return getBuiltInTools(ctx.cwd)[toolName].execute(
+        return executeBuiltInTool(
+          getBuiltInTools(ctx.cwd)[toolName],
           toolCallId,
-          params as never,
-          signal as never,
-          onUpdate as never,
-        );
+          params,
+          signal,
+          onUpdate,
+          ctx,
+        ) as never;
       },
     };
   }
@@ -1736,12 +1787,7 @@ export function registerToolDisplayOverrides(
     renderShell: "default",
     prepareArguments: getToolPrepareArguments(bootstrapTools.edit),
     async execute(toolCallId, params, signal, onUpdate, ctx) {
-      return getBuiltInTools(ctx.cwd).edit.execute(
-        toolCallId,
-        params as never,
-        signal,
-        onUpdate as never,
-      );
+      return executeBuiltInTool(getBuiltInTools(ctx.cwd).edit, toolCallId, params, signal, onUpdate, ctx) as never;
     },
     renderCall(args, theme, context) {
       return renderEditDisplayCall(args, theme, context, {}, getConfig);
@@ -1767,12 +1813,7 @@ export function registerToolDisplayOverrides(
         previousContent: previous.content,
       });
 
-      return getBuiltInTools(ctx.cwd).write.execute(
-        toolCallId,
-        params as never,
-        signal,
-        onUpdate as never,
-      );
+      return executeBuiltInTool(getBuiltInTools(ctx.cwd).write, toolCallId, params, signal, onUpdate, ctx) as never;
     },
     renderCall(args, theme, context) {
       const content = getToolContentArg(args);
@@ -1896,11 +1937,9 @@ export function registerToolDisplayOverrides(
       const maxLines = options.expanded
         ? lines.length
         : config.bashCollapsedLines;
-      let text = buildPreviewText(lines, maxLines, theme, options.expanded);
-      if (config.showTruncationHints) {
-        text += formatBashTruncationHints(details, theme);
-      }
-      return textResult(text);
+      return buildPreviewResult(lines, maxLines, theme, options.expanded, config, (tail) =>
+        config.showTruncationHints ? tail + formatBashTruncationHints(details, theme) : tail,
+      );
     },
     });
   });
@@ -2034,6 +2073,13 @@ export function registerToolDisplayOverrides(
     wrappedMcpToolNames.add(toolName);
   };
 
+  // Class instances may rely on prototype methods and private receiver state.
+  const isPlainToolDefinition = (candidate: unknown): boolean => {
+    if (!candidate || typeof candidate !== "object") return false;
+    const prototype = Object.getPrototypeOf(candidate);
+    return prototype === Object.prototype || prototype === null;
+  };
+
   const installMcpRegistrationInterceptor = (): void => {
     const piWithInterception = pi as PiWithRegisterToolInterception;
     const existingInterception = piWithInterception[TOOL_DISPLAY_REGISTER_TOOL_INTERCEPTOR_KEY];
@@ -2047,14 +2093,19 @@ export function registerToolDisplayOverrides(
       this: ExtensionAPI,
       tool: ToolDefinition,
     ): void {
-      originalRegisterTool.call(this, tool);
+      let candidate: ToolDefinition = tool;
       try {
-        if (!decorateCustomToolOverrideCandidate(tool)) {
-          decorateMcpToolCandidate(tool);
+        if (isPlainToolDefinition(tool) && (getCustomOverrideForCandidate(tool) || isMcpToolCandidate(tool))) {
+          const decorated = { ...tool } as ToolDefinition;
+          if (!decorateCustomToolOverrideCandidate(decorated)) {
+            decorateMcpToolCandidate(decorated);
+          }
+          candidate = decorated;
         }
       } catch (error) {
         logToolDisplayDebug("Tool display registration decoration failed.", error);
       }
+      originalRegisterTool.call(this, candidate);
     } as ExtensionAPI["registerTool"];
 
     pi.registerTool = wrappedRegisterTool;
@@ -2083,6 +2134,7 @@ export function registerToolDisplayOverrides(
     }
 
     for (const candidate of allTools) {
+      if (!isPlainToolDefinition(candidate)) continue;
       if (!decorateCustomToolOverrideCandidate(candidate)) {
         decorateMcpToolCandidate(candidate);
       }

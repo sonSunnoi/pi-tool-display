@@ -395,7 +395,7 @@ test("custom tool registered after lifecycle is decorated when it is explicitly 
 	const config = buildConfigWithCustomOverrides({
 		late_custom_tool: { enabled: true, outputMode: "summary" },
 	});
-	const { api, eventHandlers } = createExtensionApiStub([]);
+	const { api, registeredTools, eventHandlers } = createExtensionApiStub([]);
 
 	registerToolDisplayOverrides(api, () => config);
 	await runLifecycle(eventHandlers);
@@ -408,7 +408,80 @@ test("custom tool registered after lifecycle is decorated when it is explicitly 
 	};
 	(api as unknown as { registerTool(tool: RuntimeTool): void }).registerTool(lateTool);
 
-	assert.equal(typeof lateTool.renderCall, "function");
-	assert.equal(typeof lateTool.renderResult, "function");
-	assert.equal(renderToText(lateTool.renderCall?.({ query: "late" }, createTheme())), "late_custom_tool (1 arg)");
+	const registered = registeredTools.find((tool) => tool.name === "late_custom_tool");
+	assert.ok(registered);
+	assert.equal(typeof registered.renderCall, "function");
+	assert.equal(typeof registered.renderResult, "function");
+	assert.equal(renderToText(registered.renderCall?.({ query: "late" }, createTheme())), "late_custom_tool (1 arg)");
 });
+
+test("custom tool overrides are applied before the tool is handed to registerTool", async () => {
+	const config = buildConfigWithCustomOverrides({
+		snapshot_tool: { enabled: true, outputMode: "summary" },
+	});
+	const { api, eventHandlers } = createExtensionApiStub([]);
+	const snapshotName = "snapshot_tool";
+	const snapshots: Array<{ renderCall: unknown; renderResult: unknown }> = [];
+	const originalRegister = api.registerTool.bind(api);
+	api.registerTool = ((tool: RuntimeTool) => {
+		if (tool.name === snapshotName) {
+			snapshots.push({ renderCall: tool.renderCall, renderResult: tool.renderResult });
+		}
+		originalRegister(tool as never);
+	}) as unknown as typeof api.registerTool;
+
+	registerToolDisplayOverrides(api, () => config);
+	await runLifecycle(eventHandlers);
+
+	const ownRenderCall = () => ({ render: () => [] });
+	const snapshotTool: RuntimeTool = {
+		name: snapshotName,
+		description: "Tool with its own renderers.",
+		parameters: {},
+		execute: () => {},
+		renderCall: ownRenderCall,
+		renderResult: ownRenderCall,
+	};
+	(api as unknown as { registerTool(tool: RuntimeTool): void }).registerTool(snapshotTool);
+
+	assert.equal(snapshots.length, 1);
+	assert.notEqual(snapshots[0].renderCall, ownRenderCall);
+	assert.equal(typeof snapshots[0].renderResult, "function");
+	assert.equal(snapshotTool.renderCall, ownRenderCall);
+});
+
+test("unconfigured non-MCP tools retain their identity and prototype methods at registration", () => {
+	class PlainTool {
+		name = "plain_tool";
+		execute() { return "plain result"; }
+	}
+	const { api, registeredTools } = createExtensionApiStub();
+	registerToolDisplayOverrides(api, () => buildConfigWithCustomOverrides({}));
+	const original = new PlainTool();
+	api.registerTool(original as never);
+	const registered = registeredTools.find((tool) => tool.name === original.name);
+	assert.equal(registered, original);
+	assert.equal(registered.execute(), "plain result");
+});
+
+for (const name of ["configured_class", "mcp_class"]) {
+	test(`registration and discovery preserve the private receiver of ${name}`, async () => {
+		class StatefulTool {
+			name = name;
+			#state = 40;
+			execute() { return ++this.#state; }
+		}
+		const { api, registeredTools, runtimeTools, eventHandlers } = createExtensionApiStub();
+		registerToolDisplayOverrides(api, () => buildConfigWithCustomOverrides({ configured_class: true }));
+		const original = new StatefulTool();
+		api.registerTool(original as never);
+		const registered = registeredTools.find((tool) => tool.name === name);
+		assert.ok(registered);
+		assert.equal(registered.execute(), 41);
+		assert.equal(registered, original);
+		runtimeTools.push(registered);
+		await runLifecycle(eventHandlers);
+		assert.equal(registered.renderResult, undefined);
+		assert.equal(registered.execute(), 42);
+	});
+}

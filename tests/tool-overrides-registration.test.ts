@@ -38,6 +38,14 @@ interface ExecutableToolLike extends RegisteredToolLike {
 	execute: (...args: unknown[]) => Promise<{ content?: Array<{ type: string; text?: string }> }>;
 }
 
+// Pi passes a session-aware context to execute; Pi 1.6 bash reads it to export PI_SESSION_ID.
+function createExecuteContext(): { cwd: string; sessionManager: { getSessionId(): string; getSessionFile(): undefined } } {
+	return {
+		cwd: process.cwd(),
+		sessionManager: { getSessionId: () => "test-session", getSessionFile: () => undefined },
+	};
+}
+
 async function withTempDir(name: string, run: (dir: string) => Promise<void> | void): Promise<void> {
 	const dir = mkdtempSync(join(tmpdir(), name));
 	try {
@@ -220,7 +228,7 @@ test("bash override uses shellPath from Pi settings", async () => {
 			const bashTool = registeredTools.find((tool) => tool.name === "bash") as ExecutableToolLike | undefined;
 			assert.ok(bashTool, "expected bash override to be registered");
 			await assert.rejects(
-				bashTool.execute("tool-call-1", { command: "printf test" }, undefined, undefined, { cwd: process.cwd() }),
+				bashTool.execute("tool-call-1", { command: "printf test" }, undefined, undefined, createExecuteContext()),
 				/custom shell path not found/i,
 			);
 			assert.equal(bashTool.description.length > 0, true);
@@ -256,7 +264,7 @@ test("bash override uses shellCommandPrefix from Pi settings", async () => {
 				{ command: "printf 'command-output\\n'" },
 				undefined,
 				undefined,
-				{ cwd: process.cwd() },
+				createExecuteContext(),
 			);
 			assert.equal(getTextOutput(result).trim(), "prefix-output\ncommand-output");
 		} finally {

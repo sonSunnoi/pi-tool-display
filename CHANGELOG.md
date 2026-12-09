@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-09
+
+### Changed
+- Widened the Pi coding-agent and Pi TUI peer dependency ranges to include `^1.6.0`. Thanks to @darkrei08.
+- Accepted Pi 1.6 read-only render output, so the package typechecks and tests pass against both the locked Pi version and Pi 1.6.
+
+### Fixed
+- Made the built-in tool registration and reload tests independent of the host's Pi agent directory and of earlier test state. Thanks to @darkrei08.
+- Passed non-target tools and prototype-backed tool instances through registration unchanged.
+- Bounded collapsed and expanded tool output previews by wrapped terminal rows instead of only newline-delimited lines, so a single very long line can no longer flood the TUI; omitted rows are reported with a visible hint (#36).
+- Applied `customToolOverrides` and MCP decoration to a copy of the tool before it is passed to `registerTool()`, so hosts that snapshot the registered definition render the override instead of the tool's original renderers (#44).
+- Forwarded the extension context as the fifth `execute` argument from the built-in tool overrides so bash commands receive `PI_SESSION_ID`, `PI_SESSION_FILE`, `PI_PROVIDER`, `PI_MODEL`, and `PI_REASONING_LEVEL` (#52). Thanks to @RuslanGrigoryev for #36, #44 and #52.
+
 ## [0.5.1] — maintained fork
 
 - Preserve signed thinking text and signatures byte-for-byte through display and context hooks. Unsigned formatting is unchanged. This prevents new modifications; it does not repair existing conversations.
